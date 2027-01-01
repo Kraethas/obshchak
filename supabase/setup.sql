@@ -387,5 +387,11 @@ end $$;
 create or replace trigger obshchak_freeze_login before update on auth.users
   for each row execute function private.freeze_login();
 
+-- ---------- Who pays dues ----------
+-- Dated changes, oldest first: [{"week": "2027-01-04", "pays": false}, ...]. Each applies from its week
+-- onward, so a promotion never charges for the time before it. Empty means the member has always paid.
+alter table public.members add column if not exists pays_history jsonb not null default '[]'
+  check (jsonb_typeof(pays_history) = 'array' and length(pays_history::text) <= 10000);
+
 commit;
 notify pgrst, 'reload schema';
