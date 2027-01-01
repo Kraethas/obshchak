@@ -10,7 +10,8 @@
     const db = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey);
     const TABLES = {
       profiles: "id", members: "id", policies: "effective_week", payments: "id",
-      week_records: "member_id,week_start", waivers: "id", resolutions: "member_id,week_start", discipline_log: "id", security_log: "id"
+      week_records: "member_id,week_start", waivers: "id", resolutions: "member_id,week_start", discipline_log: "id", security_log: "id",
+      green_lights: "member_id", member_photos: "member_id"
     };
     const run = async (query) => {
       const { data, error } = await query;
@@ -21,7 +22,7 @@
     async function all(table) {
       const out = [];
       for (;;) {
-        let q = db.from(table).select("*");
+        let q = db.from(table).select(table === "member_photos" ? "member_id,updated_at" : "*");   // pictures load one by one
         for (const col of TABLES[table].split(",")) q = q.order(col);
         const page = await run(q.range(out.length, out.length + 999));
         out.push(...page);
@@ -61,14 +62,14 @@
         if (!rows.length) throw new Error("Not saved. Only a Boyar can change this.");
       },
       // Uses a second, throwaway connection so the Boyar stays signed in as themselves.
-      async addUser({ name, email, password, role }) {
+      async addUser({ name, email, password, role, shooter }) {
         const other = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
           auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "obshchak-add-user" }
         });
         const made = await run(other.auth.signUp({ email, password, options: { data: { display_name: name } } }));
         if (!made.session) throw new Error("Supabase wants an email confirmation, so this account can't sign in yet. Turn off “Confirm email” in Supabase (README step 3).");
         await other.auth.signOut({ scope: "local" });
-        try { await one(db.from("profiles").update({ role, must_change_password: true }).eq("id", made.user.id)); }
+        try { await one(db.from("profiles").update({ role, shooter: !!shooter, must_change_password: true }).eq("id", made.user.id)); }
         catch (e) { throw new Error("The account was created but has no access yet. Close this and choose its access level in the list."); }
       },
       async load() {
@@ -78,6 +79,8 @@
         data.records = data.week_records; delete data.week_records;
         data.discipline = data.discipline_log; delete data.discipline_log;
         data.security = data.security_log; delete data.security_log;
+        data.green = data.green_lights; delete data.green_lights;
+        data.photos = data.member_photos; delete data.member_photos;
         return data;
       },
       addPayments: (list) => run(db.from("payments").insert(list)),
@@ -91,14 +94,22 @@
       resolve: (r) => one(db.from("resolutions").upsert(r)),
       savePolicy: (p) => one(db.from("policies").upsert(p)),
       setCompromised: (id, value, reason) => run(db.rpc("set_compromised", { target: id, value, reason })),
+      async photo(id) { const rows = await run(db.from("member_photos").select("image").eq("member_id", id)); return rows.length ? rows[0].image : null; },
+      savePhoto: (id, image) => run(db.from("member_photos").upsert({ member_id: id, image })),
+      removePhoto: (id) => run(db.from("member_photos").delete().eq("member_id", id)),
+      greenLight: (id, notes) => one(db.from("green_lights").upsert({ member_id: id, notes })),
+      callOff: (id) => one(db.from("green_lights").delete().eq("member_id", id)),
+      targets: () => run(db.rpc("targets")),
+      targetPhoto: (id) => run(db.rpc("target_photo", { target: id })),
       nicknames: () => run(db.rpc("restricted_nicknames")),
+      setShooter: (id, shooter) => one(db.from("profiles").update({ shooter }).eq("id", id)),
       setRole: (id, role) => one(db.from("profiles").update({ role }).eq("id", id))
     };
   }
 
   // ---------------- Demo ----------------
   function demoStore() {
-    const KEY = "obshchak-demo-v6";
+    const KEY = "obshchak-demo-v7";
     const uid = () => "d" + Math.random().toString(36).slice(2, 11);
     let role = null;
 
@@ -119,8 +130,9 @@
         profiles: [
           { id: "boyar", display_name: "Demo Boyar", role: "boyar" },
           { id: "collector", display_name: "Demo Collector", role: "collector" },
+          { id: "shooter", display_name: "Demo Shooter", role: "shooter" },
           { id: "newguy", display_name: "New Collector", role: "pending" }],
-        members: people, payments: [], records: [], waivers: [], resolutions: [], discipline: [], security: [],
+        members: people, payments: [], records: [], waivers: [], resolutions: [], discipline: [], security: [], green: [{ member_id: "m5", notes: "Make it quiet. Not near the garage.", updated_by: "boyar", updated_at: new Date().toISOString() }], photos: [],
         policies: [{ effective_week: "2020-01-06", weekly_amount: 10000, second_pct: 50, third_pct: 100, discipline_after: 4 }]
       };
       [["Vorobey", "Timur Galiev", "555-0154", ["Lookout"]], ["Kopchik", "Yegor Sidorov", "555-0178", ["Car theft"]]].forEach((p, i) =>
@@ -172,8 +184,23 @@
       async changePassword() {},
       async names() { return clone(data.names); },
       async saveNames(n) { data.names = n; return save(); },
-      addUser: ({ name, role: r }) => put(data.profiles, { id: uid(), display_name: name, role: r, must_change_password: true }, () => false),
-      async load() { return clone(data); },
+      addUser: ({ name, role: r, shooter }) => put(data.profiles, { id: uid(), display_name: name, role: r, shooter: !!shooter, must_change_password: true }, () => false),
+      async load() {
+        const d = clone(data);
+        d.photos = d.photos.map(({ image, ...x }) => x);
+        if (role !== "boyar") d.green = [];
+        return d;
+      },
+      async photo(id) { const p = data.photos.find((x) => x.member_id === id); return p ? p.image : null; },
+      savePhoto: (id, image) => put(data.photos, { member_id: id, image, updated_at: new Date().toISOString() }, (x) => x.member_id === id),
+      removePhoto: (id) => drop("photos", (x) => x.member_id === id),
+      greenLight: (id, notes) => put(data.green, { member_id: id, notes, updated_by: role, updated_at: new Date().toISOString() }, (x) => x.member_id === id),
+      callOff: (id) => drop("green", (x) => x.member_id === id),
+      targets: async () => data.green.map((g) => {
+        const m = data.members.find((x) => x.id === g.member_id), p = data.photos.find((x) => x.member_id === g.member_id);
+        return clone({ id: m.id, nickname: m.nickname, full_name: m.full_name, phone: m.phone, burner: m.burner, address: m.address, business: m.business, job_rank: m.job_rank, specialties: m.specialties, notes: m.notes, orders: g.notes, photo_at: p ? p.updated_at : null });
+      }),
+      async targetPhoto(id) { return this.photo(id); },
       addPayments(list) {
         for (const p of list) data.payments.push({ ...p, id: uid(), recorded_by: role, created_at: new Date().toISOString(), voided_at: null });
         return save();
@@ -198,6 +225,7 @@
         return save();
       },
       nicknames: async () => data.members.map((m) => m.nickname).sort(),
+      async setShooter(id, shooter) { data.profiles.find((x) => x.id === id).shooter = shooter; return save(); },
       async setRole(id, r) {
         const p = data.profiles.find((x) => x.id === id);
         if (p.role === "boyar" && r !== "boyar" && data.profiles.filter((x) => x.role === "boyar").length < 2) throw new Error("There must be at least one Boyar.");

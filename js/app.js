@@ -25,8 +25,9 @@
   const byNick = (a, b) => a.nickname.localeCompare(b.nickname);
 
   // ---------- State ----------
-  let me = null, data = null, view = null, raw = "", search = "", showLeft = false, logMember = "", logWho = "", roster = "";
+  let me = null, data = null, view = null, targets = null, raw = "", search = "", showLeft = false, logMember = "", logWho = "", roster = "";
   const boyar = () => me && me.role === "boyar";
+  const shooter = () => me && (me.role === "shooter" || (!!me.shooter && ["collector", "boyar"].includes(me.role)));
   const who = (id) => { const p = data.profiles.find((x) => x.id === id); return p ? p.display_name : "a removed account"; };
 
   // Work out every member's weeks once per load.
@@ -36,16 +37,22 @@
     for (const m of [...data.members].sort(byNick)) {
       const weeks = D.memberWeeks(m, data, now);
       view.members.set(m.id, { ...m, weeks, sum: D.summary(weeks, now), left: !!m.dues_to && m.dues_to < now,
+        green: data.green.find((g) => g.member_id === m.id) || null, photo_at: (data.photos.find((p) => p.member_id === m.id) || {}).updated_at || null,
         pays: D.paysIn(m, view.week), paysNext: D.paysIn(m, D.addDays(view.week, 7)) });
     }
   }
   const members = () => [...view.members.values()];
 
   async function refresh(force) {
-    const fresh = await Store.load();
-    const text = JSON.stringify(fresh);
+    if (me.role === "shooter") {
+      const list = await Store.targets(), text = JSON.stringify(list);
+      if (force || text !== raw) { raw = text; targets = list; render(); }
+      return;
+    }
+    const [fresh, list] = await Promise.all([Store.load(), shooter() ? Store.targets() : []]);
+    const text = JSON.stringify([fresh, list]);
     if (!force && text === raw && view && view.now === D.today()) return;
-    raw = text; data = fresh; compute(); render();
+    raw = text; data = fresh; targets = list; compute(); render();
   }
 
   // ---------- Messages ----------
@@ -78,7 +85,7 @@
       <button type="submit" class="btn ${danger ? "danger" : "primary"}">${action}</button></div></form>`.s;
     document.body.append(box);
     const form = box.querySelector("form"), error = box.querySelector(".form-error");
-    const values = () => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]));
+    const values = () => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]));
     box.querySelector("[data-close]").onclick = () => box.close();
     box.addEventListener("close", () => box.remove());
     form.onsubmit = async (ev) => {
@@ -376,12 +383,15 @@
         ${field("Temporary password", html`<input name="password" required minlength="8" autocomplete="off" value="${randomPassword()}">`, "Copy it now and pass it on. They choose their own at first sign-in.")}
         <fieldset><legend>Access level</legend>
           <label class="choice"><input type="radio" name="role" value="collector" checked><span><b>Collector</b><small>${LEVELS.collector}</small></span></label>
-          <label class="choice"><input type="radio" name="role" value="boyar"><span><b>Boyar</b><small>${LEVELS.boyar}</small></span></label></fieldset>`,
+          <label class="choice"><input type="radio" name="role" value="shooter"><span><b>Shooter</b><small>${LEVELS.shooter}</small></span></label>
+          <label class="choice"><input type="radio" name="role" value="boyar"><span><b>Boyar</b><small>${LEVELS.boyar}</small></span></label></fieldset>
+        <label class="choice" data-also><input type="checkbox" name="shooter" value="yes"><span><b>Also a Shooter</b><small>Adds the Targets page to a Collector or Boyar.</small></span></label>`,
+      onOpen(form) { form.addEventListener("change", () => { form.querySelector("[data-also]").hidden = form.elements.role.value === "shooter"; }); },
       async onSave(v) {
         if (data.profiles.some((p) => p.display_name.toLowerCase() === v.name.toLowerCase())) throw new Error("Somebody already uses that name. Choose a different one.");
-        await Store.addUser(v); made = v;
+        await Store.addUser({ ...v, shooter: v.shooter === "yes" && v.role !== "shooter" }); made = v;
       },
-      done: () => made.name + " added as " + ROLES[made.role]
+      done: () => made.name + " added as " + ROLES[made.role] + (made.shooter && made.role !== "shooter" ? " and Shooter" : "")
     });
   }
 
@@ -398,6 +408,78 @@
     const { updated_by, updated_at, ...row } = r;
     await Store.saveRecord({ ...row, missed: false });
     toast("Not-paid mark removed"); await refresh(true);
+  }
+
+  // ---------- Photos ----------
+  const photos = new Map();   // "member id, time it changed" -> picture
+  const photoBox = (m, asTarget) => m.photo_at && html`<div class="photo" ${asTarget ? new Safe('data-target="1"') : ""} data-photo="${m.id}" data-at="${m.photo_at}">${photos.has(m.id + m.photo_at) && html`<img src="${photos.get(m.id + m.photo_at)}" alt="Photo of ${m.nickname}">`}</div>`;
+  async function fillPhotos() {
+    for (const box of document.querySelectorAll("[data-photo]:empty")) {
+      const { photo: id, at } = box.dataset, mine = me;
+      try {
+        const image = await (box.dataset.target ? Store.targetPhoto(id) : Store.photo(id));
+        if (me !== mine && (!me || me.id !== mine.id || me.compromised)) return;
+        if (!image) continue;
+        photos.set(id + at, image);
+        const img = new Image(); img.alt = "Photo"; img.src = image; box.replaceChildren(img);
+      } catch (e) { box.textContent = "Photo could not be loaded."; }
+    }
+  }
+  function photoForm(id) {
+    const m = view.members.get(id), SIZE = 480;
+    let pic = null, zoom = 1, x = 0, y = 0;
+    openForm({
+      title: (m.photo_at ? "Replace photo: " : "Add photo: ") + m.nickname, action: "Save photo",
+      body: html`${field("Picture", html`<input type="file" name="file" accept="image/*" required>`, "A screenshot of the character. Never a photo of a real person.")}
+        <div data-crop hidden><canvas width="${SIZE}" height="${SIZE}" tabindex="0" role="img" aria-label="Preview. Drag, or use the arrow keys, to move the picture."></canvas>
+        ${field("Zoom", html`<input type="range" name="zoom" min="1" max="8" step="0.05" value="1">`, "Drag the picture so the face fills the square.")}</div>`,
+      onOpen(form) {
+        const canvas = form.querySelector("canvas"), ctx = canvas.getContext("2d"), el = form.elements;
+        const draw = () => {
+          const k = Math.max(SIZE / pic.width, SIZE / pic.height) * zoom, w = pic.width * k, h = pic.height * k;
+          const mx = (w - SIZE) / 2, my = (h - SIZE) / 2;
+          x = Math.min(mx, Math.max(-mx, x)); y = Math.min(my, Math.max(-my, y));
+          ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, SIZE, SIZE);
+          ctx.drawImage(pic, (SIZE - w) / 2 + x, (SIZE - h) / 2 + y, w, h);
+        };
+        el.file.addEventListener("change", async () => {
+          const error = form.querySelector(".form-error"); error.hidden = true; pic = null;
+          const file = el.file.files[0];
+          if (file) try { pic = await createImageBitmap(file); } catch (e) { error.textContent = "That file is not a picture this browser can open. Use a JPG or PNG."; error.hidden = false; }
+          form.querySelector("[data-crop]").hidden = !pic;
+          if (pic) { zoom = 1; x = y = 0; el.zoom.value = 1; draw(); }
+        });
+        el.zoom.addEventListener("input", () => { const old = zoom; zoom = Number(el.zoom.value); x *= zoom / old; y *= zoom / old; draw(); });
+        let from = null;
+        canvas.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+        canvas.addEventListener("pointermove", (e) => {
+          if (!from) return;
+          const k = SIZE / canvas.clientWidth; x += (e.clientX - from[0]) * k; y += (e.clientY - from[1]) * k; from = [e.clientX, e.clientY]; draw();
+        });
+        canvas.addEventListener("pointerup", () => { from = null; }); canvas.addEventListener("pointercancel", () => { from = null; });
+        canvas.addEventListener("keydown", (e) => {
+          const step = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[e.key];
+          if (step) { e.preventDefault(); x += step[0]; y += step[1]; draw(); }
+        });
+      },
+      async onSave(v, form) {
+        if (!pic) throw new Error("Choose a picture first.");
+        const canvas = form.querySelector("canvas");
+        let q = 0.88, image = canvas.toDataURL("image/jpeg", q);
+        while (image.length > 190000 && q > 0.3) image = canvas.toDataURL("image/jpeg", q -= 0.1);
+        await Store.savePhoto(id, image);
+      },
+      done: "Photo saved"
+    });
+  }
+  function greenForm(id) {
+    const m = view.members.get(id);
+    openForm({
+      title: (m.green ? "Edit green light: " : "Green light: ") + m.nickname, action: m.green ? "Save" : "Give green light", danger: !m.green,
+      body: html`<p class="lead">Every Shooter will see ${m.nickname} under Targets, with the photo and all personal details, but nothing about dues. Collectors who are not Shooters are not told.</p>
+        ${field("Orders", html`<textarea name="notes" rows="3" maxlength="1000">${m.green ? m.green.notes : ""}</textarea>`, "Optional. Shooters see this.")}`,
+      onSave: (v) => Store.greenLight(id, v.notes), done: m.green ? "Green light saved" : m.nickname + " is greenlit"
+    });
   }
 
   // ---------- Shared pieces ----------
@@ -503,16 +585,16 @@
 
   function membersScreen() {
     const q = search.toLowerCase();
-    const list = members().filter((m) => (showLeft || !m.left) && (!roster || (roster === "pays") === m.pays) && [m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, ...m.specialties].some((x) => x.toLowerCase().includes(q)));
+    const list = members().filter((m) => (showLeft || !m.left) && (!roster || (roster === "green" ? !!m.green : (roster === "pays") === m.pays)) && [m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, ...m.specialties].some((x) => x.toLowerCase().includes(q)));
     const gone = members().filter((m) => m.left).length, here = members().filter((m) => showLeft || !m.left);
     return html`
       <div class="page-head"><div><h1>Members</h1></div>${boyar() && html`<button class="btn" data-do="add-member">Add member</button>`}</div>
       <div class="filters"><label class="field"><span>Find by name, number, business or specialty</span><input id="search" type="search" value="${search}" autocomplete="off"></label>
-        ${field("Show", html`<select id="roster">${[["", "Whole roster, " + here.length], ["pays", "Pays dues, " + here.filter((m) => m.pays).length], ["exempt", "Exempt, " + here.filter((m) => !m.pays).length]].map(([k, v]) => html`<option value="${k}" ${k === roster ? new Safe("selected") : ""}>${v}</option>`)}</select>`)}
+        ${field("Show", html`<select id="roster">${[["", "Whole roster, " + here.length], ["pays", "Pays dues, " + here.filter((m) => m.pays).length], ["exempt", "Exempt, " + here.filter((m) => !m.pays).length], ...(boyar() ? [["green", "Green light, " + here.filter((m) => m.green).length]] : [])].map(([k, v]) => html`<option value="${k}" ${k === roster ? new Safe("selected") : ""}>${v}</option>`)}</select>`)}
         ${gone > 0 && html`<label class="radio"><input id="show-left" type="checkbox" ${showLeft ? new Safe("checked") : ""}><span>Show ${gone} who left</span></label>`}</div>
       ${!list.length ? html`<div class="empty"><p>${data.members.length ? "Nobody matches." : boyar() ? "No members yet." : "No members yet. A Boyar adds them."}</p></div>` : html`
       <div class="scroll"><table class="people"><thead><tr><th scope="col">Member</th><th scope="col">Phone</th><th scope="col">Address</th><th scope="col">Employment</th><th scope="col">Specialties</th><th scope="col">This week</th><th scope="col" class="n">Owes in total</th></tr></thead>
-      <tbody>${list.map((m) => html`<tr><th scope="row"><a href="#/member/${m.id}">${m.nickname}</a><small>${m.full_name}</small></th>
+      <tbody>${list.map((m) => html`<tr><th scope="row"><a href="#/member/${m.id}">${m.nickname}</a><small>${m.full_name}</small>${m.green && html`<small class="owed">Green light</small>`}</th>
         <td data-l="Phone">${m.phone}${m.burner && html`<small>Burner ${m.burner}</small>`}</td><td data-l="Address">${m.address}</td>
         <td data-l="Employment">${m.business}${m.job_rank && html`<small>${m.job_rank}</small>`}</td><td data-l="Specialties">${tags(m)}</td>
         <td data-l="This week">${m.sum.discipline ? html`<span class="stamp s-missed">Disciplinary</span>` : m.sum.current ? stamp(m.sum.current) : "No dues"}</td><td data-l="Owes in total" class="n">${m.sum.total ? money(m.sum.total) : "Nothing"}</td></tr>`)}</tbody></table></div>`}`;
@@ -528,10 +610,12 @@
     const res = data.resolutions.filter((r) => r.member_id === id);
     return html`
       <div class="page-head"><div><h1>${m.nickname}</h1><p class="sub">${m.full_name}</p></div>
-        ${boyar() && html`<div class="actions"><button class="btn small" data-do="edit-member" data-id="${id}">Edit member</button><button class="btn small" data-do="waive" data-id="${id}">Waive payments</button></div>`}</div>
+        ${boyar() && html`<div class="actions"><button class="btn small" data-do="edit-member" data-id="${id}">Edit member</button><button class="btn small" data-do="waive" data-id="${id}">Waive payments</button>${!m.green && html`<button class="btn small danger" data-do="green" data-id="${id}">Green light</button>`}</div>`}</div>
+      ${m.green && html`<div class="notice bad"><p><b>Green light.</b> Given by ${who(m.green.updated_by)}, ${dayYear(m.green.updated_at.slice(0, 10))}. Shooters can see this member. Collectors who are not Shooters are not told.${m.green.notes ? " Orders: " + m.green.notes : ""}</p><div class="actions"><button class="btn small" data-do="green" data-id="${id}">Edit orders</button><button class="btn small" data-do="call-off" data-id="${id}">Call off</button></div></div>`}
       ${m.sum.discipline && html`<div class="notice bad"><p><b>Disciplinary action.</b> Too many missed weeks in a row.${boyar() ? "" : " Only a Boyar can reset the count."}</p><div class="actions"><button class="btn small" data-do="log-action" data-id="${id}">Log action taken</button>${boyar() && html`<button class="btn small" data-do="resolve" data-id="${id}">Reset missed count</button>`}</div></div>`}
       <div class="member">
-        <section class="card-side"><h2>Details</h2><dl>
+        <section class="card-side"><h2>Details</h2>${photoBox(m)}
+          ${boyar() && html`<p class="photo-actions"><button class="link" data-do="photo" data-id="${id}">${m.photo_at ? "Replace photo" : "Add photo"}</button>${m.photo_at && html` <button class="link" data-do="drop-photo" data-id="${id}">Remove</button>`}</p>`}<dl>
           <dt>Real name</dt><dd>${m.full_name || "Not known"}</dd>
           <dt>Phone number</dt><dd>${m.phone || "Not known"}</dd>${m.burner && html`<dt>Burner</dt><dd>${m.burner}</dd>`}
           <dt>Residential address</dt><dd>${m.address || "Not known"}</dd><dt>Employment</dt><dd>${[m.job_rank, m.business].filter(Boolean).join(", ") || "Not known"}</dd>
@@ -602,10 +686,11 @@
 
   const LEVELS = {
     collector: "Sees everyone's dues and contact details, submits payments, marks weeks as not paid, logs disciplinary actions.",
-    boyar: "Full access: members, waivers, users and configuration.",
+    boyar: "Full access: members, photos, green lights, waivers, users and configuration.",
+    shooter: "Sees only Targets: greenlit members and their details. Nothing about dues. Can also be added to a Collector or Boyar.",
     disabled: "Can sign in but sees nothing."
   };
-  const ROLES = { pending: "Waiting for approval", collector: "Collector", boyar: "Boyar", disabled: "No access" };
+  const ROLES = { pending: "Waiting for approval", collector: "Collector", shooter: "Shooter", boyar: "Boyar", disabled: "No access" };
   function configScreen() {
     const p = D.policyFor(data.policies, view.week), coming = data.policies.filter((x) => x.effective_week > view.week);
     const num = (name, label, value, min, max, hint) => field(label, html`<input type="number" name="${name}" value="${value}" min="${min}" max="${max}" step="1" required>`, hint);
@@ -630,7 +715,7 @@
     const p = data.profiles.find((x) => x.id === id);
     openForm({
       title: (value ? "Mark as compromised: " : "Restore access: ") + p.display_name, action: value ? "Mark as compromised" : "Restore access", danger: value,
-      body: html`<p class="lead">${value ? "Use this when they are arrested or lose their phone. The account can still sign in, but sees only member nicknames. It cannot do anything, see its own past entries, or change its password." : "They get back the access level " + ROLES[p.role] + " and everything that comes with it. If the authorities may know the password, change it first (see README)."}</p>
+      body: html`<p class="lead">${value ? "Use this when they are arrested or lose their phone. The account can still sign in, but sees " + (p.role === "shooter" ? "nothing" : "only member nicknames") + ". It cannot do anything, see its own past entries, or change its password." : "They get back the access level " + ROLES[p.role] + " and everything that comes with it. If the authorities may know the password, change it first (see README)."}</p>
         ${field("Reason", html`<textarea name="reason" rows="2" maxlength="1000"></textarea>`, "Only Boyars see this.")}`,
       onSave: (v) => Store.setCompromised(id, value, v.reason),
       done: value ? p.display_name + " is locked down" : p.display_name + " has access again"
@@ -644,8 +729,9 @@
       <section class="panel"><ul class="plain access">${people.map((x) => html`<li class="${x.compromised ? "locked" : x.role === "pending" ? "wait" : ""}"><div class="person"><b>${x.display_name}</b>
           <small>${x.compromised ? since(x) : x.id === me.id ? "You" : x.role === "pending" ? "Signed up on their own and is waiting" : x.must_change_password ? "Has not chosen their own password yet" : ""}</small></div>
           <label><span class="sr">Access level for ${x.display_name}</span><select data-role="${x.id}" ${x.id === me.id ? new Safe("disabled") : ""}>${Object.entries(ROLES).filter(([k]) => k !== "pending" || x.role === "pending").map(([k, v]) => html`<option value="${k}" ${k === x.role ? new Safe("selected") : ""}>${v}</option>`)}</select></label>
-          ${x.id !== me.id && (x.role === "collector" || x.role === "boyar" || x.compromised) && html`<button class="btn small ${x.compromised ? "" : "danger"}" data-do="${x.compromised ? "restore" : "compromise"}" data-id="${x.id}">${x.compromised ? "Restore access" : "Mark as compromised"}</button>`}</li>`)}</ul></section>
-      <section class="panel"><h2>Access levels</h2><dl class="levels">${["collector", "boyar", "disabled"].map((k) => html`<dt>${ROLES[k]}</dt><dd>${LEVELS[k]}</dd>`)}</dl>
+          ${["collector", "boyar"].includes(x.role) && html`<label class="radio"><input type="checkbox" data-shooter="${x.id}" ${x.shooter ? new Safe("checked") : ""}><span>Also a Shooter<span class="sr">: ${x.display_name}</span></span></label>`}
+          ${x.id !== me.id && (["collector", "shooter", "boyar"].includes(x.role) || x.compromised) && html`<button class="btn small ${x.compromised ? "" : "danger"}" data-do="${x.compromised ? "restore" : "compromise"}" data-id="${x.id}">${x.compromised ? "Restore access" : "Mark as compromised"}</button>`}</li>`)}</ul></section>
+      <section class="panel"><h2>Access levels</h2><dl class="levels">${["collector", "shooter", "boyar", "disabled"].map((k) => html`<dt>${ROLES[k]}</dt><dd>${LEVELS[k]}</dd>`)}</dl>
         <p>A change applies at once. People can also create an account themselves on the sign-in page; they see nothing until you choose a level here.</p></section>
       ${events.length > 0 && html`<section class="panel"><h2>Security log</h2><ul class="plain">${events.map((e) => html`<li><b>${who(e.profile_id)}</b><span>${e.compromised ? "Marked as compromised" : "Access restored"} ${dayYear(utc(e).slice(0, 10))} at ${utc(e).slice(11, 16)} UTC, by ${who(e.recorded_by)}${e.notes ? ". " + e.notes : ""}</span></li>`)}</ul></section>`}`;
   }
@@ -682,11 +768,12 @@
     if (me.role === "pending" || me.role === "disabled") return waitingScreen();
     if (me.compromised) return restrictedScreen();
     if (me.must_change_password) return ownPasswordScreen();
+    if (me.role === "shooter") return targets ? shooterScreen() : undefined;
     const [, name = "week", a, b] = location.hash.split("/");
-    const tabs = [["week", "This week"], ["calendar", "Calendar"], ["members", "Members"], ["discipline", "Discipline"]].concat(boyar() ? [["waivers", "Waivers"], ["users", "Users"], ["config", "Configuration"]] : []);
-    const screens = { week: () => weekScreen(a), calendar: () => calendarScreen(a), members: membersScreen, member: () => memberScreen(a, b), discipline: disciplineScreen, waivers: waiversScreen, users: usersScreen, config: configScreen };
-    const allowed = screens[name] && (boyar() || !["waivers", "users", "config"].includes(name)) ? name : "week";
-    const tab = allowed === "member" ? "members" : allowed;
+    const tabs = [["week", "This week"], ["calendar", "Calendar"], ["members", "Members"], ["discipline", "Discipline"]].concat(shooter() ? [["targets", "Targets"]] : []).concat(boyar() ? [["waivers", "Waivers"], ["users", "Users"], ["config", "Configuration"]] : []);
+    const screens = { targets: () => targetScreen(), target: () => targetScreen(a), week: () => weekScreen(a), calendar: () => calendarScreen(a), members: membersScreen, member: () => memberScreen(a, b), discipline: disciplineScreen, waivers: waiversScreen, users: usersScreen, config: configScreen };
+    const allowed = screens[name] && (boyar() || !["waivers", "users", "config"].includes(name)) && (shooter() || !["targets", "target"].includes(name)) ? name : "week";
+    const tab = allowed === "member" ? "members" : allowed === "target" ? "targets" : allowed;
     const focus = document.activeElement && document.activeElement.id, caret = focus === "search" ? document.activeElement.selectionStart : 0;
     const waiting = boyar() ? data.profiles.filter((p) => p.role === "pending").length : 0;
     document.title = tabs.find((t) => t[0] === tab)[1] + ", " + names.app_name;
@@ -695,19 +782,46 @@
       <header class="top"><a class="brand" href="#/week"><b>${names.app_name}</b><span>${names.faction}</span></a>
         <nav aria-label="Main">${tabs.map(([k, v]) => html`<a href="#/${k}" ${k === tab ? new Safe('aria-current="page"') : ""}>${v}${k === "users" && waiting ? html` <span class="count">${waiting}</span>` : ""}</a>`)}</nav>
         <div class="me"><button class="btn primary" data-do="pay">Submit payment</button>
-        <details><summary>${me.display_name}</summary><div class="menu"><span>${ROLES[me.role]}</span>${!Store.demo && html`<button class="link" data-do="password">Change password</button>`}<button class="link" data-do="sign-out">${Store.demo ? "Switch role" : "Sign out"}</button></div></details></div></header>
+        <details><summary>${me.display_name}</summary><div class="menu"><span>${ROLES[me.role]}${me.role !== "shooter" && shooter() ? " and Shooter" : ""}</span>${!Store.demo && html`<button class="link" data-do="password">Change password</button>`}<button class="link" data-do="sign-out">${Store.demo ? "Switch role" : "Sign out"}</button></div></details></div></header>
       <main id="main" tabindex="-1">${screens[allowed]()}</main>
       <footer>Fictional roleplay tool for GTA World. In-game money only. Dates use server time (UTC).</footer>`.s;
     if (allowed === "config") wireConfig();
+    fillPhotos();
     if (focus) { const el = document.getElementById(focus); if (el) { el.focus(); if (focus === "search") el.setSelectionRange(caret, caret); } }
   }
 
+  // Targets: a list of nicknames, and one page per target. Never shows anything about dues.
+  function targetScreen(id) {
+    const t = targets.find((x) => x.id === id);
+    if (!t) return html`<div class="page-head"><div><h1>Targets</h1></div></div>
+      ${targets.length ? html`<ul class="target-list">${targets.map((x) => html`<li><a href="#/target/${x.id}">${x.nickname}</a></li>`)}</ul>` : html`<div class="empty"><p>No targets right now.</p></div>`}`;
+    const line = (label, value) => html`<dt>${label}</dt><dd class="pre">${value || "Not known"}</dd>`;
+    return html`<div class="page-head"><div><h1>${t.nickname}</h1><p class="sub">${t.full_name}</p></div><a class="btn small" href="#/targets">All targets</a></div>
+      ${t.orders && html`<div class="notice bad"><p class="pre"><b>Orders:</b> ${t.orders}</p></div>`}
+      <section class="panel target">${photoBox(t, true) || html`<p class="empty-line">No photo.</p>`}<dl>
+        ${line("Real name", t.full_name)}${line("Nickname", t.nickname)}${line("Phone number", t.phone)}${t.burner && line("Burner", t.burner)}
+        ${line("Residential address", t.address)}${line("Business of employment", t.business)}${line("Employment rank", t.job_rank)}
+        <dt>Specialties</dt><dd>${tags(t) || "None listed"}</dd>${t.notes && line("Notes", t.notes)}</dl></section>`;
+  }
+  // Somebody who is only a Shooter gets this frame, with nothing else in it.
+  function shooterScreen() {
+    const [, name, id] = location.hash.split("/");
+    document.title = "Targets, " + names.app_name;
+    app.innerHTML = html`
+      ${Store.demo && html`<p class="demo">Demo with made-up members. Nothing is shared or kept.</p>`}
+      <header class="top"><a class="brand" href="#/targets"><b>${names.app_name}</b><span>${names.faction}</span></a>
+        <nav aria-label="Main"><a href="#/targets" aria-current="page">Targets</a></nav>
+        <div class="me"><details><summary>${me.display_name}</summary><div class="menu"><span>${ROLES[me.role]}${me.role !== "shooter" && shooter() ? " and Shooter" : ""}</span>${!Store.demo && html`<button class="link" data-do="password">Change password</button>`}<button class="link" data-do="sign-out">${Store.demo ? "Switch role" : "Sign out"}</button></div></details></div></header>
+      <main id="main" tabindex="-1">${targetScreen(name === "target" ? id : null)}</main>
+      <footer>Fictional roleplay tool for GTA World. In-game money only. Dates use server time (UTC).</footer>`.s;
+    fillPhotos();
+  }
   function signInScreen(mode) {
     document.title = names.app_name;
     const join = mode === "join";
     app.innerHTML = html`<main class="gate"><div class="gate-book"><h1>${names.app_name}</h1><p>${names.faction} dues book</p>
       ${Store.demo ? html`<p>This is a demo with made-up members. Pick a role to look around.</p>
-        <button class="btn primary" data-demo="boyar">Enter as a Boyar</button><button class="btn" data-demo="collector">Enter as a Collector</button>`
+        <button class="btn primary" data-demo="boyar">Enter as a Boyar</button><button class="btn" data-demo="collector">Enter as a Collector</button><button class="btn" data-demo="shooter">Enter as a Shooter</button>`
       : html`<form novalidate>${join && field("Name shown to others", html`<input name="name" required minlength="2" maxlength="32" autocomplete="nickname">`)}
         ${field("Email", html`<input type="email" name="email" required autocomplete="username">`, join ? "Only used to sign in. Other collectors do not see it." : "")}
         ${field("Password", html`<input type="password" name="password" required minlength="${join ? 8 : 1}" autocomplete="${join ? "new-password" : "current-password"}">`, join ? "At least 8 characters. Do not reuse one." : "")}
@@ -747,10 +861,10 @@
   }
   async function enter() {
     me = await Store.me();
-    raw = ""; data = null; view = null; nicknames = []; search = "";
+    raw = ""; data = null; view = null; targets = null; photos.clear(); nicknames = []; search = "";
     document.querySelectorAll("dialog").forEach((d) => d.close());
     if (me && me.compromised) { render(); nicknames = await Store.nicknames(); return render(); }
-    if (me && (me.role === "collector" || me.role === "boyar") && !me.must_change_password) await refresh(true); else render();
+    if (me && ["collector", "shooter", "boyar"].includes(me.role) && !me.must_change_password) await refresh(true); else render();
   }
   // Pick up other people's entries, and changes to your own access. The access check also runs while
   // the tab is in the background, so a locked account is wiped from the screen before anyone returns to it.
@@ -760,22 +874,30 @@
     try {
       const now = await Store.me();
       if (!me) return;
-      if (!now || now.role !== me.role || now.compromised !== me.compromised) return await enter();
+      if (!now || now.role !== me.role || now.compromised !== me.compromised || now.shooter !== me.shooter) return await enter();
       me = now;
-      if (data && !document.hidden && Date.now() - lastLoad > 55000) { lastLoad = Date.now(); await refresh(false); }
+      if ((data || targets) && !document.hidden && Date.now() - lastLoad > 55000) { lastLoad = Date.now(); await refresh(false); }
     } catch (e) { /* offline for a moment: the next round tries again */ }
   }
 
   const DO = {
     pay: (d) => paymentForm(d.id, d.week), miss: (d) => contactForm(d.id, d.week, true), contact: (d) => contactForm(d.id, d.week, false),
     unmark: (d) => unmark(d.id, d.week), void: (d) => voidForm(d.id), "log-action": (d) => disciplineForm(d.id), "void-log": (d) => voidLogForm(d.id), "add-member": () => memberForm(), "edit-member": (d) => memberForm(d.id),
-    waive: (d) => waiverForm(d.id), "edit-waiver": (d) => waiverForm(null, d.id), resolve: (d) => resolveForm(d.id), password: passwordForm, "add-user": userForm, "show-exempt": () => { roster = "exempt"; search = ""; }, compromise: (d) => compromiseForm(d.id, true), restore: (d) => compromiseForm(d.id, false),
+    waive: (d) => waiverForm(d.id), "edit-waiver": (d) => waiverForm(null, d.id), resolve: (d) => resolveForm(d.id), password: passwordForm, "add-user": userForm, photo: (d) => photoForm(d.id), green: (d) => greenForm(d.id),
+    "call-off": (d) => openForm({
+      title: "Call off: " + view.members.get(d.id).nickname, action: "Call off", body: html`<p class="lead">Shooters stop seeing this member straight away. The orders are deleted.</p>`,
+      onSave: () => Store.callOff(d.id), done: "Called off"
+    }),
+    "drop-photo": (d) => openForm({
+      title: "Remove photo", action: "Remove photo", danger: true, body: html`<p class="lead">The photo of ${view.members.get(d.id).nickname} is deleted.</p>`,
+      onSave: () => Store.removePhoto(d.id), done: "Photo removed"
+    }), "show-exempt": () => { roster = "exempt"; search = ""; }, compromise: (d) => compromiseForm(d.id, true), restore: (d) => compromiseForm(d.id, false),
     "remove-waiver": (d) => openForm({
       title: "Remove waiver", action: "Remove waiver", danger: true,
       body: html`<p class="lead">Every week it covered becomes due again, including past weeks. To stop it early, edit the end date instead.</p>`,
       onSave: () => Store.removeWaiver(d.id), done: "Waiver removed"
     }),
-    "sign-out": async () => { await Store.signOut(); me = null; data = null; raw = ""; history.replaceState(null, "", "#/week"); render(); }, recheck: enter
+    "sign-out": async () => { await Store.signOut(); me = null; data = null; targets = null; photos.clear(); raw = ""; history.replaceState(null, "", "#/week"); render(); }, recheck: enter
   };
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-do],[data-demo],[data-gate]");
@@ -794,19 +916,24 @@
     if (e.target.id === "log-member") { logMember = e.target.value; render(); }
     if (e.target.id === "log-who") { logWho = e.target.value; render(); }
     if (e.target.id === "show-left") { showLeft = e.target.checked; render(); }
+    if (e.target.dataset.shooter) {
+      const self = e.target.dataset.shooter === me.id;
+      try { await Store.setShooter(e.target.dataset.shooter, e.target.checked); toast(e.target.checked ? "Now also a Shooter" : "No longer a Shooter"); } catch (x) { toast(explain(x), true); }
+      if (self) await enter(); else await refresh(true);
+    }
     if (e.target.dataset.role) {
       try { await Store.setRole(e.target.dataset.role, e.target.value); toast("Access changed"); } catch (x) { toast(explain(x), true); }
       await refresh(true);
     }
   });
   addEventListener("hashchange", () => {
-    if (!data) return;
+    if (!data && !targets) return;
     render();
     if (!/^#\/(calendar|member\/)/.test(location.hash)) scrollTo(0, 0);
   });
   addEventListener("focus", () => { lastLoad = 0; sync(); });
   setInterval(sync, 15000);
-  Store.onSignOut(() => { if (me) { me = null; data = null; raw = ""; render(); } });
-  Store.names().then((n) => { if (n) { names = n; if (me === null || data) render(); } }).catch(() => { /* keep the default names */ });
+  Store.onSignOut(() => { if (me) { me = null; data = null; targets = null; photos.clear(); raw = ""; render(); } });
+  Store.names().then((n) => { if (n) { names = n; if (me === null || data || targets) render(); } }).catch(() => { /* keep the default names */ });
   enter().catch((x) => { me = null; render(); toast(explain(x), true); });
 })();
