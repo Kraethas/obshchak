@@ -198,5 +198,6 @@ canvas { width: 15rem; max-width: 100%; aspect-ratio: 1; display: block; margin:
 input[type=range] { padding: 0; accent-color: var(--stamp-btn); }
 .target { display: grid; grid-template-columns: 17rem 1fr; gap: 2rem; align-items: start; } .target .photo, .target dl { margin-top: 0; }
 .target-list { list-style: none; margin: 0; padding: 0; max-width: 34rem; background: var(--sheet); border: 1px solid var(--rule); } .target-list li + li { border-top: 1px solid var(--rule); }
-.target-list a { display: block; padding: .9rem 1rem; font: 700 1.375rem/1.2 var(--narrow); } .target-list a:hover { background: var(--paper); }
+.target-list a { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 1rem; font: 700 1.375rem/1.2 var(--narrow); } .target-list a:hover { background: var(--paper); }
 @media (max-width: 46rem) { .target { grid-template-columns: 1fr; } }
+.payout { white-space: nowrap; } .payout-line { font-size: 1.125rem; } .payout-line b { font: 700 1.75rem/1.1 var(--narrow); margin-left: .35rem; }
