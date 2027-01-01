@@ -393,5 +393,68 @@ create or replace trigger obshchak_freeze_login before update on auth.users
 alter table public.members add column if not exists pays_history jsonb not null default '[]'
   check (jsonb_typeof(pays_history) = 'array' and length(pays_history::text) <= 10000);
 
+-- ---------- Photos, green lights and the Shooter role ----------
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check
+  check (role in ('pending','collector','boyar','shooter','disabled'));
+
+-- A Collector or Boyar can be a Shooter as well. Role 'shooter' is somebody who is only a Shooter.
+alter table public.profiles add column if not exists shooter boolean not null default false;
+grant update (shooter) on public.profiles to authenticated;
+
+create or replace function private.is_shooter() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.profiles where id = (select auth.uid()) and not compromised
+    and (role = 'shooter' or (shooter and role in ('collector', 'boyar'))))
+$$;
+revoke all on function private.is_shooter() from public;
+
+-- One small JPEG per member, kept in the database so the same access rules protect it.
+create table if not exists public.member_photos (
+  member_id uuid primary key references public.members(id) on delete cascade,
+  image text not null check (length(image) <= 200000 and image ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'),
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+create or replace trigger stamp before insert or update on public.member_photos for each row execute function private.stamp_update();
+alter table public.member_photos enable row level security;
+revoke all on public.member_photos from public, anon, authenticated;
+grant select, insert, update, delete on public.member_photos to authenticated;
+drop policy if exists staff_read on public.member_photos;
+create policy staff_read on public.member_photos for select to authenticated using ((select private.is_staff()));
+drop policy if exists boyar_all on public.member_photos;
+create policy boyar_all on public.member_photos for all to authenticated using ((select private.is_boyar())) with check ((select private.is_boyar()));
+
+-- Kept apart from the members table on purpose: Collectors can read members, but must not see this.
+create table if not exists public.green_lights (
+  member_id uuid primary key references public.members(id) on delete cascade,
+  notes text not null default '' check (length(notes) <= 1000),
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+create or replace trigger stamp before insert or update on public.green_lights for each row execute function private.stamp_update();
+alter table public.green_lights enable row level security;
+revoke all on public.green_lights from public, anon, authenticated;
+grant select, insert, update, delete on public.green_lights to authenticated;
+drop policy if exists boyar_all on public.green_lights;
+create policy boyar_all on public.green_lights for all to authenticated using ((select private.is_boyar())) with check ((select private.is_boyar()));
+
+-- The only two things being a Shooter lets someone read: greenlit members, without anything about dues, and their photos.
+create or replace function public.targets() returns table (id uuid, nickname text, full_name text, phone text, burner text,
+  address text, business text, job_rank text, specialties text[], notes text, orders text, photo_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select m.id, m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, m.specialties, m.notes, g.notes, p.updated_at
+  from public.green_lights g join public.members m on m.id = g.member_id left join public.member_photos p on p.member_id = m.id
+  where private.is_shooter()
+  order by lower(m.nickname)
+$$;
+create or replace function public.target_photo(target uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select p.image from public.member_photos p join public.green_lights g on g.member_id = p.member_id
+  where p.member_id = target and private.is_shooter()
+$$;
+revoke all on function public.targets(), public.target_photo(uuid) from public, anon;
+grant execute on function public.targets(), public.target_photo(uuid) to authenticated;
+
 commit;
 notify pgrst, 'reload schema';
