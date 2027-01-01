@@ -41,6 +41,12 @@ The publishable key is meant to be public; the access rules in the database do t
 
 The database enforces this, not just the page.
 
+## Photos, green lights and Shooters
+
+- **Photo:** a Boyar opens a member and presses **Add photo**, then drags and zooms until the face fills the square. Use screenshots of characters, never photos of real people. Boyars and Collectors see it on the member's page.
+- **Green light:** a Boyar presses **Green light** on a member and can add orders. **Call off** ends it. Only Boyars and Shooters can see green lights; the database does not give them to Collectors who are not Shooters.
+- **Shooter:** can be somebody's only access level, or an extra for a Collector or Boyar (tick **Also a Shooter** under Users), who then gets a Targets page next to everything else. Somebody who is only a Shooter sees one page, **Targets**: the nicknames of greenlit members, each opening to the photo, all personal details, notes and orders. On their own, Shooters get nothing about dues, other members or other users. A compromised Shooter sees nothing at all.
+
 ## Compromised accounts
 
 When a Collector or Boyar is arrested, another Boyar opens **Users** and presses **Mark as compromised**. The database then refuses that account everything except a plain list of nicknames: no real names, numbers, addresses, dues, history, or entries of its own, no actions, and no password or email change. The screen does not say why.
