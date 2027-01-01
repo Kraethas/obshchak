@@ -72,6 +72,7 @@ footer { text-align: center; color: var(--soft); font-size: .875rem; padding: 0 
 .s-late { border-style: dashed; }
 .s-missed { color: var(--red); transform: rotate(3deg); outline: 1px solid; outline-offset: 2px; }
 .s-waived { color: var(--soft); border-style: double; border-width: 4px; padding: .15rem .4rem .2rem; }
+.s-exempt { border-color: transparent; padding-left: 0; }
 .s-unmarked { color: var(--amber); border-style: dashed; }
 .s-open, .s-upcoming { border-color: transparent; padding-left: 0; }
 .s-open { color: var(--ink); }
@@ -188,3 +189,5 @@ dialog::backdrop { background: rgb(8 24 21 / .6); } dialog h2 { font-size: 1.625
 .people td { overflow-wrap: anywhere; } .people .stamp { white-space: nowrap; } .people td, .people th { padding: .7rem .75rem; }
 .access .locked { background: var(--red-wash); padding-inline: .6rem; }
 .nicks { margin: 0 0 1.25rem; padding: 0; list-style: none; } .nicks li { padding: .45rem 0; border-top: 1px solid var(--rule); font-weight: 700; }
+.aside { color: var(--soft); }
+.filters select { min-width: 13rem; }
