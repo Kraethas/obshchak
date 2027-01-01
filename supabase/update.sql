@@ -211,6 +211,7 @@ create table if not exists public.green_lights (
   updated_by uuid references public.profiles(id) on delete set null,
   updated_at timestamptz not null default now()
 );
+alter table public.green_lights add column if not exists payout integer check (payout between 1 and 1000000000);
 create or replace trigger stamp before insert or update on public.green_lights for each row execute function private.stamp_update();
 alter table public.green_lights enable row level security;
 revoke all on public.green_lights from public, anon, authenticated;
@@ -219,10 +220,11 @@ drop policy if exists boyar_all on public.green_lights;
 create policy boyar_all on public.green_lights for all to authenticated using ((select private.is_boyar())) with check ((select private.is_boyar()));
 
 -- The only two things being a Shooter lets someone read: greenlit members, without anything about dues, and their photos.
-create or replace function public.targets() returns table (id uuid, nickname text, full_name text, phone text, burner text,
-  address text, business text, job_rank text, specialties text[], notes text, orders text, photo_at timestamptz)
+drop function if exists public.targets();   -- its list of columns has changed between versions
+create function public.targets() returns table (id uuid, nickname text, full_name text, phone text, burner text,
+  address text, business text, job_rank text, specialties text[], notes text, orders text, payout integer, photo_at timestamptz)
 language sql stable security definer set search_path = '' as $$
-  select m.id, m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, m.specialties, m.notes, g.notes, p.updated_at
+  select m.id, m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, m.specialties, m.notes, g.notes, g.payout, p.updated_at
   from public.green_lights g join public.members m on m.id = g.member_id left join public.member_photos p on p.member_id = m.id
   where private.is_shooter()
   order by lower(m.nickname)
