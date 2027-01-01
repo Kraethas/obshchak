@@ -477,8 +477,9 @@
     openForm({
       title: (m.green ? "Edit green light: " : "Green light: ") + m.nickname, action: m.green ? "Save" : "Give green light", danger: !m.green,
       body: html`<p class="lead">Every Shooter will see ${m.nickname} under Targets, with the photo and all personal details, but nothing about dues. Collectors who are not Shooters are not told.</p>
+        ${field("Payout ($)", html`<input name="payout" type="number" inputmode="numeric" min="1" max="1000000000" step="1" value="${m.green && m.green.payout ? m.green.payout : ""}">`, "Optional. What the Shooter gets for the job. Shooters see this.")}
         ${field("Orders", html`<textarea name="notes" rows="3" maxlength="1000">${m.green ? m.green.notes : ""}</textarea>`, "Optional. Shooters see this.")}`,
-      onSave: (v) => Store.greenLight(id, v.notes), done: m.green ? "Green light saved" : m.nickname + " is greenlit"
+      onSave: (v) => Store.greenLight(id, v.notes, v.payout ? Number(v.payout) : null), done: m.green ? "Green light saved" : m.nickname + " is greenlit"
     });
   }
 
@@ -611,7 +612,7 @@
     return html`
       <div class="page-head"><div><h1>${m.nickname}</h1><p class="sub">${m.full_name}</p></div>
         ${boyar() && html`<div class="actions"><button class="btn small" data-do="edit-member" data-id="${id}">Edit member</button><button class="btn small" data-do="waive" data-id="${id}">Waive payments</button>${!m.green && html`<button class="btn small danger" data-do="green" data-id="${id}">Green light</button>`}</div>`}</div>
-      ${m.green && html`<div class="notice bad"><p><b>Green light.</b> Given by ${who(m.green.updated_by)}, ${dayYear(m.green.updated_at.slice(0, 10))}. Shooters can see this member. Collectors who are not Shooters are not told.${m.green.notes ? " Orders: " + m.green.notes : ""}</p><div class="actions"><button class="btn small" data-do="green" data-id="${id}">Edit orders</button><button class="btn small" data-do="call-off" data-id="${id}">Call off</button></div></div>`}
+      ${m.green && html`<div class="notice bad"><p><b>Green light.</b> Given by ${who(m.green.updated_by)}, ${dayYear(m.green.updated_at.slice(0, 10))}. Shooters can see this member. Collectors who are not Shooters are not told. Payout: ${m.green.payout ? money(m.green.payout) : "not set"}.${m.green.notes ? " Orders: " + m.green.notes : ""}</p><div class="actions"><button class="btn small" data-do="green" data-id="${id}">Edit payout and orders</button><button class="btn small" data-do="call-off" data-id="${id}">Call off</button></div></div>`}
       ${m.sum.discipline && html`<div class="notice bad"><p><b>Disciplinary action.</b> Too many missed weeks in a row.${boyar() ? "" : " Only a Boyar can reset the count."}</p><div class="actions"><button class="btn small" data-do="log-action" data-id="${id}">Log action taken</button>${boyar() && html`<button class="btn small" data-do="resolve" data-id="${id}">Reset missed count</button>`}</div></div>`}
       <div class="member">
         <section class="card-side"><h2>Details</h2>${photoBox(m)}
@@ -794,9 +795,10 @@
   function targetScreen(id) {
     const t = targets.find((x) => x.id === id);
     if (!t) return html`<div class="page-head"><div><h1>Targets</h1></div></div>
-      ${targets.length ? html`<ul class="target-list">${targets.map((x) => html`<li><a href="#/target/${x.id}">${x.nickname}</a></li>`)}</ul>` : html`<div class="empty"><p>No targets right now.</p></div>`}`;
+      ${targets.length ? html`<ul class="target-list">${targets.map((x) => html`<li><a href="#/target/${x.id}">${x.nickname}${x.payout && html`<span class="payout">${money(x.payout)}</span>`}</a></li>`)}</ul>` : html`<div class="empty"><p>No targets right now.</p></div>`}`;
     const line = (label, value) => html`<dt>${label}</dt><dd class="pre">${value || "Not known"}</dd>`;
     return html`<div class="page-head"><div><h1>${t.nickname}</h1><p class="sub">${t.full_name}</p></div><a class="btn small" href="#/targets">All targets</a></div>
+      <p class="payout-line">Payout <b>${t.payout ? money(t.payout) : "not set"}</b></p>
       ${t.orders && html`<div class="notice bad"><p class="pre"><b>Orders:</b> ${t.orders}</p></div>`}
       <section class="panel target">${photoBox(t, true) || html`<p class="empty-line">No photo.</p>`}<dl>
         ${line("Real name", t.full_name)}${line("Nickname", t.nickname)}${line("Phone number", t.phone)}${t.burner && line("Burner", t.burner)}

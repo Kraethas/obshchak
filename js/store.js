@@ -97,7 +97,7 @@
       async photo(id) { const rows = await run(db.from("member_photos").select("image").eq("member_id", id)); return rows.length ? rows[0].image : null; },
       savePhoto: (id, image) => run(db.from("member_photos").upsert({ member_id: id, image })),
       removePhoto: (id) => run(db.from("member_photos").delete().eq("member_id", id)),
-      greenLight: (id, notes) => one(db.from("green_lights").upsert({ member_id: id, notes })),
+      greenLight: (id, notes, payout) => one(db.from("green_lights").upsert({ member_id: id, notes, payout })),
       callOff: (id) => one(db.from("green_lights").delete().eq("member_id", id)),
       targets: () => run(db.rpc("targets")),
       targetPhoto: (id) => run(db.rpc("target_photo", { target: id })),
@@ -109,7 +109,7 @@
 
   // ---------------- Demo ----------------
   function demoStore() {
-    const KEY = "obshchak-demo-v7";
+    const KEY = "obshchak-demo-v8";
     const uid = () => "d" + Math.random().toString(36).slice(2, 11);
     let role = null;
 
@@ -132,7 +132,7 @@
           { id: "collector", display_name: "Demo Collector", role: "collector" },
           { id: "shooter", display_name: "Demo Shooter", role: "shooter" },
           { id: "newguy", display_name: "New Collector", role: "pending" }],
-        members: people, payments: [], records: [], waivers: [], resolutions: [], discipline: [], security: [], green: [{ member_id: "m5", notes: "Make it quiet. Not near the garage.", updated_by: "boyar", updated_at: new Date().toISOString() }], photos: [],
+        members: people, payments: [], records: [], waivers: [], resolutions: [], discipline: [], security: [], green: [{ member_id: "m5", notes: "Make it quiet. Not near the garage.", payout: 75000, updated_by: "boyar", updated_at: new Date().toISOString() }], photos: [],
         policies: [{ effective_week: "2020-01-06", weekly_amount: 10000, second_pct: 50, third_pct: 100, discipline_after: 4 }]
       };
       [["Vorobey", "Timur Galiev", "555-0154", ["Lookout"]], ["Kopchik", "Yegor Sidorov", "555-0178", ["Car theft"]]].forEach((p, i) =>
@@ -194,11 +194,11 @@
       async photo(id) { const p = data.photos.find((x) => x.member_id === id); return p ? p.image : null; },
       savePhoto: (id, image) => put(data.photos, { member_id: id, image, updated_at: new Date().toISOString() }, (x) => x.member_id === id),
       removePhoto: (id) => drop("photos", (x) => x.member_id === id),
-      greenLight: (id, notes) => put(data.green, { member_id: id, notes, updated_by: role, updated_at: new Date().toISOString() }, (x) => x.member_id === id),
+      greenLight: (id, notes, payout) => put(data.green, { member_id: id, notes, payout, updated_by: role, updated_at: new Date().toISOString() }, (x) => x.member_id === id),
       callOff: (id) => drop("green", (x) => x.member_id === id),
       targets: async () => data.green.map((g) => {
         const m = data.members.find((x) => x.id === g.member_id), p = data.photos.find((x) => x.member_id === g.member_id);
-        return clone({ id: m.id, nickname: m.nickname, full_name: m.full_name, phone: m.phone, burner: m.burner, address: m.address, business: m.business, job_rank: m.job_rank, specialties: m.specialties, notes: m.notes, orders: g.notes, photo_at: p ? p.updated_at : null });
+        return clone({ id: m.id, nickname: m.nickname, full_name: m.full_name, phone: m.phone, burner: m.burner, address: m.address, business: m.business, job_rank: m.job_rank, specialties: m.specialties, notes: m.notes, orders: g.notes, payout: g.payout || null, photo_at: p ? p.updated_at : null });
       }),
       async targetPhoto(id) { return this.photo(id); },
       addPayments(list) {
