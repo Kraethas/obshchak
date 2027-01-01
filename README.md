@@ -44,7 +44,7 @@ The database enforces this, not just the page.
 ## Photos, green lights and Shooters
 
 - **Photo:** a Boyar opens a member and presses **Add photo**, then drags and zooms until the face fills the square. Use screenshots of characters, never photos of real people. Boyars and Collectors see it on the member's page.
-- **Green light:** a Boyar presses **Green light** on a member and can add orders. **Call off** ends it. Only Boyars and Shooters can see green lights; the database does not give them to Collectors who are not Shooters.
+- **Green light:** a Boyar presses **Green light** on a member and can add a payout in dollars and orders, which Shooters see. **Call off** ends it. Only Boyars and Shooters can see green lights; the database does not give them to Collectors who are not Shooters.
 - **Shooter:** can be somebody's only access level, or an extra for a Collector or Boyar (tick **Also a Shooter** under Users), who then gets a Targets page next to everything else. Somebody who is only a Shooter sees one page, **Targets**: the nicknames of greenlit members, each opening to the photo, all personal details, notes and orders. On their own, Shooters get nothing about dues, other members or other users. A compromised Shooter sees nothing at all.
 
 ## Compromised accounts
