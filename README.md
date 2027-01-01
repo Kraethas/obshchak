@@ -59,6 +59,7 @@ When a Collector or Boyar is arrested, another Boyar opens **Users** and presses
 - A week counts as missed only when a collector marks it. Unmarked past weeks stay owed at the standard amount and are listed on the "This week" page.
 - 4 missed in a row is disciplinary action, until a Boyar resets the count or a waiver wipes it. Paying a week in full before its Sunday ends resets the count. Paying it later clears the debt, but the miss still counts.
 - The **Discipline** page logs each action taken: what, when, by whom. If someone else typed it in, their name shows too. Logging an action does not end the disciplinary status; resetting the count does.
+- Each member either pays dues or is **exempt** (street rats and low ranks). Exempt members are on the roster with full details but owe nothing. Changing it applies from the week you choose: a promotion never charges for earlier weeks, and a demotion leaves old debts owed but stops them growing. It also resets the missed count; disciplinary status stays until a Boyar resets it.
 - A waiver covers every week its dates touch and cancels everything owed for those weeks, increases included. Other weeks stay owed, but do not grow while it lasts. It also wipes the count of missed weeks and the disciplinary status.
 - All four numbers are in **Configuration**.
 - Changing the amount never alters earlier weeks.
