@@ -65,6 +65,27 @@ test("a waiver cancels the grown debt of its own weeks only", () => {
 test("a missed payment never passes 30,000", () => {
   assert.equal(run({ records: miss(0) }, "2027-12-31")[0].remaining, 30000);
 });
+test("exempt members owe nothing, and a promotion starts the dues from that week", () => {
+  const exempt = { ...m, pays_history: D.setPays([], false, null) };
+  let w = run({}, undefined, exempt);
+  assert.ok(w.every((x) => x.status === "exempt" && x.due === 0)); assert.equal(D.summary(w, "2026-12-31").unmarked.length, 0);
+  w = run({}, undefined, { ...m, pays_history: D.setPays(exempt.pays_history, true, W[4]) });
+  assert.deepEqual(left(w), [0, 0, 0, 0, 10000, 10000]);
+});
+test("a demotion keeps old debts but they stop growing, and the missed count is wiped", () => {
+  const low = { ...m, pays_history: D.setPays([], false, W[2]) };
+  const w = run({ records: miss(0, 1) }, undefined, low);
+  assert.deepEqual(left(w), [15000, 10000, 0, 0, 0, 0]); assert.equal(D.summary(w, "2026-12-31").streak, 0);
+});
+test("a payment made before a midweek demotion still counts as paid", () => {
+  assert.equal(run({ payments: [pay(2, 10000)] }, undefined, { ...m, pays_history: D.setPays([], false, W[2]) })[2].status, "paid");
+});
+test("the dated history stays tidy", () => {
+  let h = D.setPays([], true, null); assert.deepEqual(h, []);
+  h = D.setPays(h, false, W[1]); h = D.setPays(h, true, W[3]);
+  assert.deepEqual(h, [{ week: W[1], pays: false }, { week: W[3], pays: true }]);
+  assert.deepEqual(D.setPays(h, false, W[3]), [{ week: W[1], pays: false }]);   // changed your mind
+});
 test("weeks nobody marked stay owed but do not grow", () => assert.deepEqual(left(run({})), Array(6).fill(10000)));
 test("discipline survives a payment and ends when a Boyar clears it", () => {
   const rec = miss(0, 1, 2, 3), res = [{ member_id: "m", week_start: W[4] }];
