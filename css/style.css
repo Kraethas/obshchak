@@ -158,7 +158,7 @@ dialog::backdrop { background: rgb(8 24 21 / .6); } dialog h2 { font-size: 1.625
 .consequence { background: var(--red-wash); padding: .6rem .8rem; }
 .panel { margin-bottom: 1.25rem; max-width: 50rem; } .panel h2 { margin-bottom: .9rem; }
 .access li { align-items: center; } .person { flex: 1 1 10rem; } .person small { display: block; } .levels { margin: 0 0 1rem; } .levels dt { color: var(--ink); font-weight: 700; }
-.choice { display: flex; gap: .6rem; align-items: baseline; padding: .35rem 0; } .choice small { display: block; } .choice input { flex: none; position: relative; top: .15rem; } .access select { width: auto; } .access .wait { background: var(--amber-wash); padding-inline: .6rem; }
+.choice { display: flex; gap: .6rem; align-items: baseline; padding: .35rem 0; } .choice small { display: block; } .choice input { flex: none; position: relative; top: .15rem; } .access select { width: auto; } .access .radio { margin: 0; } .access .wait { background: var(--amber-wash); padding-inline: .6rem; }
 
 .gate { min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem; background: var(--cover); }
 .gate-book { background: var(--sheet); width: min(26rem, 100%); padding: 2.25rem 2rem; } .gate-book h1 { font-size: 2.75rem; }
@@ -191,3 +191,12 @@ dialog::backdrop { background: rgb(8 24 21 / .6); } dialog h2 { font-size: 1.625
 .nicks { margin: 0 0 1.25rem; padding: 0; list-style: none; } .nicks li { padding: .45rem 0; border-top: 1px solid var(--rule); font-weight: 700; }
 .aside { color: var(--soft); }
 .filters select { min-width: 13rem; }
+
+.photo { aspect-ratio: 1; background: var(--paper); margin: .75rem 0 .4rem; display: grid; place-items: center; color: var(--soft); } .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-actions { display: flex; gap: 1rem; margin: .5rem 0 0; }
+canvas { width: 15rem; max-width: 100%; aspect-ratio: 1; display: block; margin: 0 0 .75rem; border: 1px solid var(--field); cursor: move; touch-action: none; }
+input[type=range] { padding: 0; accent-color: var(--stamp-btn); }
+.target { display: grid; grid-template-columns: 17rem 1fr; gap: 2rem; align-items: start; } .target .photo, .target dl { margin-top: 0; }
+.target-list { list-style: none; margin: 0; padding: 0; max-width: 34rem; background: var(--sheet); border: 1px solid var(--rule); } .target-list li + li { border-top: 1px solid var(--rule); }
+.target-list a { display: block; padding: .9rem 1rem; font: 700 1.375rem/1.2 var(--narrow); } .target-list a:hover { background: var(--paper); }
+@media (max-width: 46rem) { .target { grid-template-columns: 1fr; } }
