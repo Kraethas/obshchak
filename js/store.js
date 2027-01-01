@@ -98,7 +98,7 @@
 
   // ---------------- Demo ----------------
   function demoStore() {
-    const KEY = "obshchak-demo-v5";
+    const KEY = "obshchak-demo-v6";
     const uid = () => "d" + Math.random().toString(36).slice(2, 11);
     let role = null;
 
@@ -113,7 +113,7 @@
         ["Tikhiy", "Roman Vlasov", "555-0135", "", "", "", "", ["Debt collection"]],
         ["Marshrutka", "Oleg Danilenko", "555-0171", "555-0950", "", "Pillbox Taxi", "Driver", ["Getaway driving"]],
         ["Zima", "Vera Antonova", "555-0106", "", "2 Del Perro Pier", "Pier Arcade", "Accountant", []]
-      ].map((p, i) => ({ id: "m" + i, nickname: p[0], full_name: p[1], phone: p[2], burner: p[3], address: p[4], business: p[5], job_rank: p[6], specialties: p[7], notes: "", dues_from: wk(7), dues_to: null, created_at: now }));
+      ].map((p, i) => ({ id: "m" + i, nickname: p[0], full_name: p[1], phone: p[2], burner: p[3], address: p[4], business: p[5], job_rank: p[6], specialties: p[7], notes: "", pays_history: [], dues_from: wk(7), dues_to: null, created_at: now }));
       const data = {
         names: { app_name: "Obshchak", faction: "Bay City Brigade" },
         profiles: [
@@ -123,9 +123,11 @@
         members: people, payments: [], records: [], waivers: [], resolutions: [], discipline: [], security: [],
         policies: [{ effective_week: "2020-01-06", weekly_amount: 10000, second_pct: 50, third_pct: 100, discipline_after: 4 }]
       };
+      [["Vorobey", "Timur Galiev", "555-0154", ["Lookout"]], ["Kopchik", "Yegor Sidorov", "555-0178", ["Car theft"]]].forEach((p, i) =>
+        people.push({ id: "x" + i, nickname: p[0], full_name: p[1], phone: p[2], burner: "", address: "", business: "", job_rank: "", specialties: p[3], notes: "", pays_history: D.setPays([], false, null), dues_from: wk(7), dues_to: null, created_at: now }));
       const missed = { m1: [1], m3: [2, 1], m5: [4, 3, 2, 1], m0: [5] };
       const reasons = ["Said business was slow", "Did not pick up", "Out of town", "Says he already paid somebody"];
-      people.forEach((m, i) => {
+      people.filter((m) => !m.pays_history.length).forEach((m, i) => {
         for (let n = 7; n >= 0; n--) {
           const week = wk(n);
           if (m.id === "m6" && n <= 1) continue;           // waived

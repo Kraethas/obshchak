@@ -27,8 +27,8 @@
     waivers.find((w) => w.start_date <= sunday(week) && w.end_date >= week) || null;
 
   // What one week's dues have become by `thisWeek`. Only the unpaid part grows, and only if the
-  // week was marked as not paid. Weeks under a waiver do not count towards the growth.
-  function balance(policy, week, thisWeek, payments, missed, waivers) {
+  // week was marked as not paid. Weeks under a waiver, or while exempt, do not count towards the growth.
+  function balance(policy, week, thisWeek, payments, missed, frozen) {
     const list = [...payments].sort((a, b) => a.paid_on.localeCompare(b.paid_on));
     let left = policy.weekly_amount, added = 0, i = 0;
     const steps = [];
@@ -37,7 +37,7 @@
       for (let w = addDays(week, 7); w <= thisWeek && steps.length < 2; w = addDays(w, 7)) {
         takeUntil(w);
         if (!left) break;
-        if (waiverFor(waivers, w)) continue;
+        if (frozen(w)) continue;
         const next = grow(policy, left, steps.length);
         steps.push(steps.length === 0 ? policy.second_pct : policy.third_pct);
         added += next - left; left = next;
@@ -47,8 +47,20 @@
     return { left, added, steps };
   }
 
+  // Whether a member is of high enough rank to pay that week. No entry means they pay.
+  const paysIn = (member, week) => {
+    let pays = true, latest = "";
+    for (const c of member.pays_history || []) if (c.week <= week && c.week >= latest) { latest = c.week; pays = !!c.pays; }
+    return pays;
+  };
+  // The history after changing it from `week` onward (null = from the very start).
+  function setPays(history, pays, week) {
+    const from = week || "2000-01-03", kept = (history || []).filter((c) => c.week < from);
+    return paysIn({ pays_history: kept }, from) === pays ? kept : [...kept, { week: from, pays }];
+  }
+
   // Walks a member's weeks in order.
-  // status: paid | late (settled after the week ended) | waived | missed | unmarked | open | upcoming
+  // status: paid | late (settled after the week ended) | exempt | waived | missed | unmarked | open | upcoming
   function memberWeeks(member, data, now, extraWeeks) {
     const mine = (list) => list.filter((x) => x.member_id === member.id);
     const payments = mine(data.payments).filter((p) => !p.voided_at);
@@ -72,9 +84,10 @@
       const record = records.get(week) || null;
       const missed = !!record && record.missed && !inTime;
       const waiver = waiverFor(waivers, week);
-      const b = balance(policy, week, thisWeek, list, missed, waivers);
+      const b = balance(policy, week, thisWeek, list, missed, (w) => !!waiverFor(waivers, w) || !paysIn(member, w));
       let status;
       if (inTime) { status = "paid"; streak = 0; }
+      else if (!paysIn(member, week)) { status = "exempt"; streak = 0; }   // too low in rank to pay
       else if (waiver) { status = "waived"; streak = 0; discipline = false; }   // wipes the count of misses
       else if (missed) {
         streak += 1;
@@ -85,10 +98,10 @@
       else if (week > thisWeek) status = "upcoming";
       else if (week === thisWeek) status = "open";
       else status = "unmarked";
-      const waived = status === "waived";
+      const nothing = status === "waived" || status === "exempt";
       weeks.push({
-        week, policy, base, steps: waived ? [] : b.steps, due: waived ? 0 : base + b.added,
-        paid: sum(list), remaining: waived ? 0 : b.left, payments: list, record, waiver, status,
+        week, policy, base, steps: nothing ? [] : b.steps, due: nothing ? 0 : base + b.added,
+        paid: sum(list), remaining: nothing ? 0 : b.left, payments: list, record, waiver, status,
         streak, discipline, resolution: resolved.get(week) || null
       });
     }
@@ -136,7 +149,7 @@
     return { from, streak: here.streak, discipline: here.discipline, debt: here.remaining, total: summary(weeks, from).total };
   }
 
-  const api = { today, monday, sunday, addDays, policyFor, grow, waiverFor, memberWeeks, summary, split, ifMissed };
+  const api = { today, monday, sunday, addDays, policyFor, grow, waiverFor, paysIn, setPays, memberWeeks, summary, split, ifMissed };
   root.Dues = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

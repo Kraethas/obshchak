@@ -25,7 +25,7 @@
   const byNick = (a, b) => a.nickname.localeCompare(b.nickname);
 
   // ---------- State ----------
-  let me = null, data = null, view = null, raw = "", search = "", showLeft = false, logMember = "", logWho = "";
+  let me = null, data = null, view = null, raw = "", search = "", showLeft = false, logMember = "", logWho = "", roster = "";
   const boyar = () => me && me.role === "boyar";
   const who = (id) => { const p = data.profiles.find((x) => x.id === id); return p ? p.display_name : "a removed account"; };
 
@@ -35,7 +35,8 @@
     view = { now, week: D.monday(now), members: new Map() };
     for (const m of [...data.members].sort(byNick)) {
       const weeks = D.memberWeeks(m, data, now);
-      view.members.set(m.id, { ...m, weeks, sum: D.summary(weeks, now), left: !!m.dues_to && m.dues_to < now });
+      view.members.set(m.id, { ...m, weeks, sum: D.summary(weeks, now), left: !!m.dues_to && m.dues_to < now,
+        pays: D.paysIn(m, view.week), paysNext: D.paysIn(m, D.addDays(view.week, 7)) });
     }
   }
   const members = () => [...view.members.values()];
@@ -56,7 +57,7 @@
   function explain(e) {
     if (e && e.code === "42501") sync();   // access may just have been taken away
     if (e && e.code === "23505") return "That nickname is already in the member list. Use a different one.";
-    if (e && ["PGRST205", "PGRST202", "42P01"].includes(e.code)) return "The database is older than the app. Run supabase/update.sql in the Supabase SQL Editor.";
+    if (e && ["PGRST205", "PGRST202", "PGRST204", "42P01", "42703"].includes(e.code)) return "The database is older than the app. Run supabase/update.sql in the Supabase SQL Editor.";
     if (e && e.code === "42501") return "Your account is not allowed to do that. Ask a Boyar.";
     const text = (e && e.message) || "Something went wrong.";
     if (/failed to fetch|networkerror|load failed/i.test(text)) return "Can't reach the database. Check your connection. If it keeps happening, the Supabase project may be paused.";
@@ -108,16 +109,17 @@
   const dateInput = (name, value, extra) => html`<input type="date" name="${name}" value="${value || ""}" ${extra || ""}>`;
 
   // ---------- Forms ----------
-  const STATUS = { paid: "Paid", late: "Paid late", waived: "Waived", missed: "Not paid", unmarked: "Not marked", open: "To collect", upcoming: "Upcoming" };
+  const STATUS = { paid: "Paid", late: "Paid late", waived: "Waived", exempt: "Exempt", missed: "Not paid", unmarked: "Not marked", open: "To collect", upcoming: "Upcoming" };
 
   function why(w) {
     if (w.status === "waived") return "Waived" + (w.waiver.reason ? ": " + w.waiver.reason : "");
+    if (w.status === "exempt") return "Exempt from dues";
     if (!w.steps.length) return "Standard amount";
     return money(w.base) + " missed, increased by " + w.steps.map((p) => p + "%").join(", then ");
   }
 
   function paymentForm(memberId, week) {
-    const active = members().filter((m) => !m.left || m.sum.total);
+    const active = members().filter((m) => (!m.left && (m.pays || m.paysNext)) || m.sum.total);
     const start = memberId && view.members.get(memberId);
     let weekTouched = !!week, amountTouched = false, picked = null, weeks = [], owed = [];
     const parts = (el) => el.week.value === "all" ? D.split(owed, Number(el.amount.value)) : [{ week: el.week.value, amount: Number(el.amount.value) }];
@@ -143,6 +145,7 @@
           const tail = !due || !n || !left ? "" : left > 0 ? " " + money(left) + " will still be owed." : " This is " + money(-left) + " too much.";
           if (!all) {
             note.textContent = w.status === "waived" ? "This week is waived. Nothing is due."
+              : w.status === "exempt" ? "Exempt from dues that week. Nothing is due."
               : !w.remaining ? "This week is already settled."
               : money(due) + " due. " + why(w) + "." + (w.paid ? " " + money(w.paid) + " already paid." : "") + tail;
             return;
@@ -168,7 +171,7 @@
           const next = active.find((m) => m.nickname.toLowerCase() === name) || null;
           if (next !== picked) amountTouched = false;
           picked = next;
-          el.nick.setCustomValidity(picked ? "" : "Pick a nickname from the member list.");
+          el.nick.setCustomValidity(picked ? "" : "Pick a member who pays dues.");
           card.innerHTML = picked ? html`<a href="#/member/${picked.id}">${picked.full_name || picked.nickname}</a> ${contactLine(picked)}`.s : "";
           weekList();
         }
@@ -226,6 +229,8 @@
   function memberForm(id) {
     const m = id ? data.members.find((x) => x.id === id) : { dues_from: view.now, specialties: [] };
     let list = [...m.specialties];
+    const nextWeek = D.addDays(view.week, 7), history = m.pays_history || [];
+    const paysNow = D.paysIn(m, nextWeek);   // includes a change already set for next week
     openForm({
       title: id ? "Edit " + m.nickname : "Add member", action: id ? "Save changes" : "Add member",
       body: html`
@@ -241,8 +246,12 @@
           <div class="add-tag"><input id="spec" list="specs" maxlength="40" autocomplete="off"><button type="button" class="btn small" data-add>Add</button></div>
           <datalist id="specs">${specialties().map((x) => html`<option value="${x}"></option>`)}</datalist><small>Illegal ones. Add as many as apply.</small></div>
         ${field("Notes", html`<textarea name="notes" rows="2" maxlength="2000">${m.notes || ""}</textarea>`)}
-        <div class="two">${field("Pays dues from", dateInput("dues_from", m.dues_from, new Safe("required")), "That whole week is due.")}
-        ${field("Last day in the Brigade", dateInput("dues_to", m.dues_to), "Leave empty while they pay dues.")}</div>`,
+        <fieldset><legend>Weekly dues</legend>
+          <label class="choice"><input type="radio" name="pays" value="yes" ${paysNow ? new Safe("checked") : ""}><span><b>Pays dues</b><small>High enough in rank to pay every week.</small></span></label>
+          <label class="choice"><input type="radio" name="pays" value="no" ${paysNow ? "" : new Safe("checked")}><span><b>Exempt</b><small>Street rats and low ranks. On the roster, nothing to pay.</small></span></label></fieldset>
+        ${id && html`<div data-start hidden>${field("Starts", html`<select name="start"><option value="${view.week}">This week, ${day(view.week)}</option><option value="${nextWeek}">Next week, ${day(nextWeek)}</option></select>`, "Earlier weeks stay as they were. Anything already owed stays owed.")}</div>`}
+        <div class="two">${field("Member since", dateInput("dues_from", m.dues_from, new Safe("required")), "If they pay dues, that whole week is due.")}
+        ${field("Last day in the Brigade", dateInput("dues_to", m.dues_to), "Leave empty while they are in.")}</div>`,
       onOpen(form) {
         const input = form.querySelector("#spec"), box = form.querySelector("[data-tags]");
         const draw = () => { box.innerHTML = list.map((x, i) => html`<li>${x} <button type="button" data-drop="${i}" aria-label="Remove ${x}">Remove</button></li>`.s).join(""); };
@@ -254,12 +263,16 @@
         form.querySelector("[data-add]").onclick = () => { add(); input.focus(); };
         input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
         box.addEventListener("click", (e) => { const b = e.target.closest("[data-drop]"); if (b) { list.splice(Number(b.dataset.drop), 1); draw(); input.focus(); } });
+        const start = form.querySelector("[data-start]");
+        if (start) form.addEventListener("change", () => { start.hidden = (form.elements.pays.value === "yes") === paysNow; });
         form.addEventListener("submit", add, true);   // keep one that was typed but not added
         draw();
       },
       onSave(v) {
         if (v.dues_to && v.dues_to < v.dues_from) throw new Error("The last day must be after the first day.");
-        return Store.saveMember({ ...v, specialties: list, dues_to: v.dues_to || null, ...(id ? { id } : {}) });
+        const { pays, start, ...row } = v, wants = pays === "yes";
+        const pays_history = !id ? D.setPays([], wants, null) : wants === paysNow ? history : D.setPays(history, wants, start);
+        return Store.saveMember({ ...row, pays_history, specialties: list, dues_to: v.dues_to || null, ...(id ? { id } : {}) });
       },
       done: id ? "Changes saved" : "Member added"
     });
@@ -415,12 +428,14 @@
   // ---------- Screens ----------
   function weekScreen(arg) {
     const week = isDate(arg) ? D.monday(arg) : view.week;
-    const rows = members().map((m) => ({ m, w: m.weeks.find((x) => x.week === week) })).filter((r) => r.w);
-    const rank = { open: 0, unmarked: 0, upcoming: 0, missed: 1, waived: 2, late: 3, paid: 3 };
+    const everyone = members().map((m) => ({ m, w: m.weeks.find((x) => x.week === week) })).filter((r) => r.w);
+    const rows = everyone.filter((r) => r.w.status !== "exempt" || (week === view.week && r.m.sum.backDues));
+    const exempt = everyone.filter((r) => r.w.status === "exempt").length;
+    const rank = { open: 0, unmarked: 0, upcoming: 0, missed: 1, waived: 2, late: 3, paid: 3, exempt: 6 };
     const now = week === view.week;
-    const names = ["To collect", "Not paid", "Waived, do not collect", "Paid", "Paid this week, still owes back dues"];
-    const place = (r) => now && rank[r.w.status] === 3 && r.m.sum.backDues ? 4 : rank[r.w.status];
-    const groups = [0, 1, 4, 2, 3].map((i) => ({ name: names[i], rows: rows.filter((r) => place(r) === i) }));
+    const names = ["To collect", "Not paid", "Waived, do not collect", "Paid", "Paid this week, still owes back dues", "Exempt now, still owes back dues"];
+    const place = (r) => now && rank[r.w.status] === 3 && r.m.sum.backDues ? 4 : now && r.w.status === "exempt" && r.m.sum.backDues ? 5 : rank[r.w.status];
+    const groups = [0, 1, 4, 5, 2, 3].map((i) => ({ name: names[i], rows: rows.filter((r) => place(r) === i) }));
     const got = now ? sum(data.payments.filter((p) => !p.voided_at && p.paid_on >= week && p.paid_on <= D.sunday(week)), (p) => p.amount) : sum(rows, (r) => r.w.paid);
     const open = now ? sum(members().filter((m) => !m.sum.current || m.sum.current.status !== "waived"), (m) => m.sum.total) : sum(rows, (r) => r.w.remaining), due = got + open;
     const loose = members().flatMap((m) => m.sum.unmarked.map((w) => ({ m, w })));
@@ -434,7 +449,8 @@
       ${rows.length > 0 && html`<div class="till"><p><b>${money(got)}</b> ${now ? "collected this week" : "paid for this week"}, ${money(open)} still owed</p><progress max="${due || 1}" value="${Math.min(got, due)}" aria-label="Collected"></progress></div>`}
       ${week === view.week && trouble.length > 0 && html`<p class="notice bad"><b>Disciplinary action:</b> ${trouble.map((m, i) => html`${i ? ", " : ""}<a href="#/member/${m.id}">${m.nickname}</a>`)}. <a href="#/discipline">Open the log</a></p>`}
       ${week === view.week && loose.length > 0 && html`<p class="notice"><b>Never marked paid or not paid:</b> ${loose.slice(0, 8).map((x, i) => html`${i ? ", " : ""}<a href="#/member/${x.m.id}/${x.w.week}">${x.m.nickname}, ${weekName(x.w.week)}</a>`)}${loose.length > 8 ? " and " + (loose.length - 8) + " more" : ""}.</p>`}
-      ${!rows.length && html`<div class="empty"><p>${data.members.length ? "Nobody owed dues this week." : boyar() ? "No members yet. Add the first one to start collecting." : "No members yet. A Boyar adds them."}</p>${!data.members.length && boyar() && html`<button class="btn primary" data-do="add-member">Add member</button>`}</div>`}
+      ${!rows.length && html`<div class="empty"><p>${data.members.length ? "Nobody has to pay this week." : boyar() ? "No members yet. Add the first one to start collecting." : "No members yet. A Boyar adds them."}</p>${!data.members.length && boyar() && html`<button class="btn primary" data-do="add-member">Add member</button>`}</div>`}
+      ${exempt > 0 && html`<p class="aside">${plural(exempt, "member")} exempt from dues${rows.length < everyone.length ? ", not listed here" : ""}. <a href="#/members" data-do="show-exempt">See who</a></p>`}
       ${groups.filter((g) => g.rows.length).map((g) => html`<section class="group"><h2>${g.name} <span class="count">${g.rows.length}</span></h2>
         <ul class="ledger">${g.rows.map(({ m, w }) => html`<li>
           <div class="c-name"><a href="#/member/${m.id}/${w.week}">${m.nickname}</a>${contactLine(m)}</div>
@@ -487,13 +503,14 @@
 
   function membersScreen() {
     const q = search.toLowerCase();
-    const list = members().filter((m) => (showLeft || !m.left) && [m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, ...m.specialties].some((x) => x.toLowerCase().includes(q)));
-    const gone = members().filter((m) => m.left).length;
+    const list = members().filter((m) => (showLeft || !m.left) && (!roster || (roster === "pays") === m.pays) && [m.nickname, m.full_name, m.phone, m.burner, m.address, m.business, m.job_rank, ...m.specialties].some((x) => x.toLowerCase().includes(q)));
+    const gone = members().filter((m) => m.left).length, here = members().filter((m) => showLeft || !m.left);
     return html`
       <div class="page-head"><div><h1>Members</h1></div>${boyar() && html`<button class="btn" data-do="add-member">Add member</button>`}</div>
       <div class="filters"><label class="field"><span>Find by name, number, business or specialty</span><input id="search" type="search" value="${search}" autocomplete="off"></label>
+        ${field("Show", html`<select id="roster">${[["", "Whole roster, " + here.length], ["pays", "Pays dues, " + here.filter((m) => m.pays).length], ["exempt", "Exempt, " + here.filter((m) => !m.pays).length]].map(([k, v]) => html`<option value="${k}" ${k === roster ? new Safe("selected") : ""}>${v}</option>`)}</select>`)}
         ${gone > 0 && html`<label class="radio"><input id="show-left" type="checkbox" ${showLeft ? new Safe("checked") : ""}><span>Show ${gone} who left</span></label>`}</div>
-      ${!list.length ? html`<div class="empty"><p>${data.members.length ? "Nobody matches that search." : boyar() ? "No members yet." : "No members yet. A Boyar adds them."}</p></div>` : html`
+      ${!list.length ? html`<div class="empty"><p>${data.members.length ? "Nobody matches." : boyar() ? "No members yet." : "No members yet. A Boyar adds them."}</p></div>` : html`
       <div class="scroll"><table class="people"><thead><tr><th scope="col">Member</th><th scope="col">Phone</th><th scope="col">Address</th><th scope="col">Employment</th><th scope="col">Specialties</th><th scope="col">This week</th><th scope="col" class="n">Owes in total</th></tr></thead>
       <tbody>${list.map((m) => html`<tr><th scope="row"><a href="#/member/${m.id}">${m.nickname}</a><small>${m.full_name}</small></th>
         <td data-l="Phone">${m.phone}${m.burner && html`<small>Burner ${m.burner}</small>`}</td><td data-l="Address">${m.address}</td>
@@ -506,7 +523,7 @@
     if (!m) return html`<div class="empty"><p>That member is not in the list.</p><a class="btn" href="#/members">Open members</a></div>`;
     const wanted = isDate(arg) ? D.monday(arg) : view.week;
     const w = m.weeks.find((x) => x.week === wanted) || [...m.weeks].reverse().find((x) => x.week <= view.week) || m.weeks[0];
-    const shown = m.weeks.slice(-24);
+    const shown = m.weeks.slice(-24), never = m.weeks.every((x) => x.status === "exempt" && !x.payments.length);
     if (w && !shown.includes(w)) shown.unshift(w);
     const res = data.resolutions.filter((r) => r.member_id === id);
     return html`
@@ -519,13 +536,13 @@
           <dt>Phone number</dt><dd>${m.phone || "Not known"}</dd>${m.burner && html`<dt>Burner</dt><dd>${m.burner}</dd>`}
           <dt>Residential address</dt><dd>${m.address || "Not known"}</dd><dt>Employment</dt><dd>${[m.job_rank, m.business].filter(Boolean).join(", ") || "Not known"}</dd>
           <dt>Specialties</dt><dd>${tags(m) || "None listed"}</dd>
-          ${m.notes && html`<dt>Notes</dt><dd class="pre">${m.notes}</dd>`}<dt>Pays dues</dt><dd>From ${dayYear(m.dues_from)}${m.dues_to ? " to " + dayYear(m.dues_to) : ""}</dd>
+          ${m.notes && html`<dt>Notes</dt><dd class="pre">${m.notes}</dd>`}<dt>Weekly dues</dt><dd>${m.pays ? "Pays" : "Exempt"}${m.pays !== m.paysNext ? (m.paysNext ? ", pays from " : ", exempt from ") + day(D.addDays(view.week, 7)) : ""}</dd><dt>Member</dt><dd>Since ${dayYear(m.dues_from)}${m.dues_to ? " to " + dayYear(m.dues_to) : ""}</dd>
           <dt>Missed in a row</dt><dd>${m.sum.streak}</dd></dl></section>
         ${m.sum.total > 0 && html`<section class="owes"><div class="week-head"><h2>Owes ${money(m.sum.total)}</h2>${(!m.sum.current || m.sum.current.status !== "waived") && html`<button class="btn small primary" data-do="pay" data-id="${id}">Submit payment</button>`}</div>
           <table class="split"><thead><tr><th scope="col">Week</th><th scope="col">Why</th><th scope="col">Owed now</th></tr></thead><tbody>${m.sum.owed.map((x) => html`<tr><td><a href="#/member/${id}/${x.week}">${weekName(x.week)}</a></td><td>${why(x)}${x.paid ? ", " + money(x.paid) + " paid" : ""}</td><td>${money(x.remaining)}</td></tr>`)}</tbody></table></section>`}
-        <section class="book"><h2>Dues book</h2>${w ? html`<ol class="slots">${shown.map((x) => html`<li><a href="#/member/${id}/${x.week}" class="${x === w ? "sel" : ""}" ${x === w ? new Safe('aria-current="true"') : ""}>
-          <span class="slot-date">${day(x.week)}</span>${stamp(x)}<span class="slot-sum">${x.status === "waived" ? "" : money(x.due)}</span></a></li>`)}</ol>` : html`<p>No dues yet.</p>`}</section>
-        ${w && html`<section class="week"><div class="week-head"><h2>Week of ${weekName(w.week)}</h2>${stamp(w)}</div>
+        <section class="book"><h2>Dues book</h2>${never ? html`<p class="empty-line">Exempt from dues. Nothing to collect.</p>` : w ? html`<ol class="slots">${shown.map((x) => html`<li><a href="#/member/${id}/${x.week}" class="${x === w ? "sel" : ""}" ${x === w ? new Safe('aria-current="true"') : ""}>
+          <span class="slot-date">${day(x.week)}</span>${stamp(x)}<span class="slot-sum">${x.status === "waived" || x.status === "exempt" ? "" : money(x.due)}</span></a></li>`)}</ol>` : html`<p>No dues yet.</p>`}</section>
+        ${w && !never && html`<section class="week"><div class="week-head"><h2>Week of ${weekName(w.week)}</h2>${stamp(w)}</div>
           <p class="week-due"><b>${money(w.remaining)}</b> ${w.remaining ? "still due" : "due"} <span>${why(w)}.${w.paid ? " " + money(w.paid) + " paid of " + money(w.due) + "." : ""}</span></p>
           ${w.waiver && html`<p>Waived by ${who(w.waiver.updated_by)}, ${day(w.waiver.start_date)} to ${dayYear(w.waiver.end_date)}.</p>`}
           <div class="actions">${canPay(w) && html`<button class="btn primary" data-do="pay" data-id="${id}" data-week="${w.week}">Submit payment</button>`}
@@ -752,7 +769,7 @@
   const DO = {
     pay: (d) => paymentForm(d.id, d.week), miss: (d) => contactForm(d.id, d.week, true), contact: (d) => contactForm(d.id, d.week, false),
     unmark: (d) => unmark(d.id, d.week), void: (d) => voidForm(d.id), "log-action": (d) => disciplineForm(d.id), "void-log": (d) => voidLogForm(d.id), "add-member": () => memberForm(), "edit-member": (d) => memberForm(d.id),
-    waive: (d) => waiverForm(d.id), "edit-waiver": (d) => waiverForm(null, d.id), resolve: (d) => resolveForm(d.id), password: passwordForm, "add-user": userForm, compromise: (d) => compromiseForm(d.id, true), restore: (d) => compromiseForm(d.id, false),
+    waive: (d) => waiverForm(d.id), "edit-waiver": (d) => waiverForm(null, d.id), resolve: (d) => resolveForm(d.id), password: passwordForm, "add-user": userForm, "show-exempt": () => { roster = "exempt"; search = ""; }, compromise: (d) => compromiseForm(d.id, true), restore: (d) => compromiseForm(d.id, false),
     "remove-waiver": (d) => openForm({
       title: "Remove waiver", action: "Remove waiver", danger: true,
       body: html`<p class="lead">Every week it covered becomes due again, including past weeks. To stop it early, edit the end date instead.</p>`,
@@ -773,6 +790,7 @@
   });
   document.addEventListener("input", (e) => { if (e.target.id === "search") { search = e.target.value; render(); } });
   document.addEventListener("change", async (e) => {
+    if (e.target.id === "roster") { roster = e.target.value; render(); }
     if (e.target.id === "log-member") { logMember = e.target.value; render(); }
     if (e.target.id === "log-who") { logWho = e.target.value; render(); }
     if (e.target.id === "show-left") { showLeft = e.target.checked; render(); }
